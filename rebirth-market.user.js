@@ -1,8 +1,8 @@
 // ==UserScript==
 // @name         Rebirth Maple 交易所增強儀表板
 // @namespace    https://github.com/kaining-235/rebirth-maple-market-dashboard
-// @version      1.1
-// @description  純黑極簡風格 · BOSS 技能書帶圖卡片牆 + 裝備行情熱力圖(卷軸加工/本身屬性/價錢後折溢價%/去除韓文名稱)
+// @version      1.2
+// @description  純黑極簡風格 · BOSS 技能書帶圖卡片牆 + 裝備行情熱力圖(獨立已加工/可加工標籤(m1/m2) + 極簡卷軸進度條 + 去除韓文)
 // @match        https://rebirth-maple.com/*
 // @updateURL    https://raw.githubusercontent.com/kaining-235/rebirth-maple-market-dashboard/main/rebirth-market.user.js
 // @downloadURL  https://raw.githubusercontent.com/kaining-235/rebirth-maple-market-dashboard/main/rebirth-market.user.js
@@ -38,7 +38,7 @@
     const FALLBACK_MONSTERS_URL = '/assets/gameinfo-monsters-CXzqcEbO.json';
     const FALLBACK_ITEMS_URL = '/assets/gameinfo-items-jBXTLEe7.json';
 
-    const CACHE_PREFIX = 'rm_dash_v11_';
+    const CACHE_PREFIX = 'rm_dash_v12_';
     const TS_CACHE_KEY = CACHE_PREFIX + 'ts';
     const LOCALE_CACHE_KEY = CACHE_PREFIX + 'locale';
     const BOSS_CACHE_KEY = CACHE_PREFIX + 'bosses';
@@ -208,24 +208,52 @@
         return num.toLocaleString();
     }
 
-    // 解析裝備卷軸加工與本身屬性
+    // 解析獨立的加工系統 (m1/m2)、卷軸系統 (e1/e2/e3/e5) 與裝備本身屬性
     function formatEquipScrollAndStats(opt) {
         if (!opt || typeof opt !== 'object') return { scrollHtml: '-', statsText: '-' };
 
-        const used = opt.e1 !== undefined && opt.e1 !== null ? Number(opt.e1) : null;
+        // 1. 獨立加工系統判斷 (m1 詞條 / m2 狀態)
+        const m1Count = opt.m1 && typeof opt.m1 === 'object' ? Object.keys(opt.m1).length : 0;
+        const m2Val = opt.m2 !== undefined && opt.m2 !== null ? Number(opt.m2) : 0;
+        const isProcessed = m1Count > 0 || m2Val > 0;
+        const procTip = isProcessed
+            ? `已加工（${m1Count > 0 ? m1Count + ' 排詞條' : 'm2=' + m2Val}）`
+            : '尚未加工，可進行加工';
+        const statusPill = isProcessed
+            ? `<span class="rm-proc-pill processed" title="${procTip}"><i class="rm-dot"></i>已加工${m1Count > 0 ? ' ' + m1Count + '排' : ''}</span>`
+            : `<span class="rm-proc-pill available" title="${procTip}"><i class="rm-dot"></i>可加工</span>`;
+
+        // 2. 卷軸進度條 (e1 已衝 / e2 總上限 / e3 剩餘 / e5 鐵鎚)
+        const used = opt.e1 !== undefined && opt.e1 !== null ? Number(opt.e1) : 0;
         const max = opt.e2 !== undefined && opt.e2 !== null ? Number(opt.e2) : null;
         const rem = opt.e3 !== undefined && opt.e3 !== null ? Number(opt.e3) : null;
+        const hammer = opt.e5 !== undefined && opt.e5 !== null ? Number(opt.e5) : 0;
 
-        let scrollHtml = '';
-        if (used !== null && max !== null) {
-            if (used === 0) {
-                scrollHtml = `<span class="rm-scroll-tag clean">未加工 (剩${rem !== null ? rem : max})</span>`;
-            } else {
-                const remStr = rem !== null ? ` · 剩${rem}` : '';
-                scrollHtml = `<span class="rm-scroll-tag done">衝 ${used}/${max}${remStr}</span>`;
-            }
+        const hasScrollData = (max !== null) || (rem !== null) || (used > 0);
+        const totalSlots = max !== null ? max : (rem !== null ? used + rem : 0);
+        const pct = totalSlots > 0 ? Math.min(100, Math.round((used / totalSlots) * 100)) : 0;
+        const fillCls = totalSlots > 0 && used >= totalSlots ? 'full' : (used > 0 ? 'partial' : '');
+        const hammerNote = hammer > 0 ? ` <span class="rm-hammer-tag">鎚+${hammer}</span>` : '';
+
+        let scrollSection = '';
+        if (hasScrollData) {
+            const countText = totalSlots > 0 ? `${used}/${totalSlots}` : `${used}`;
+            scrollSection = `
+                <span class="rm-scroll-num">卷軸 ${countText}${hammerNote}</span>
+            `;
         }
 
+        const scrollHtml = `
+            <div class="rm-scroll-wrap">
+                <div class="rm-scroll-top">
+                    ${statusPill}
+                    ${scrollSection}
+                </div>
+                ${hasScrollData && totalSlots > 0 ? `<div class="rm-scroll-bar"><div class="rm-scroll-fill ${fillCls}" style="width:${pct}%"></div></div>` : ''}
+            </div>
+        `;
+
+        // 3. 裝備本身屬性
         const statDefs = [
             ['c1', '物攻'], ['c2', '魔攻'],
             ['b1', 'STR'], ['b2', 'DEX'], ['b3', 'INT'], ['b4', 'LUK'],
@@ -238,8 +266,8 @@
         });
 
         return {
-            scrollHtml: scrollHtml || '-',
-            statsText: parts.length ? parts.join(' ') : '-',
+            scrollHtml,
+            statsText: parts.length ? parts.join(' · ') : '-',
         };
     }
 
@@ -258,7 +286,6 @@
                 const m = line.text.match(/(올스탯|全屬性)\s*\+?(\d+)\s*%/);
                 if (m) {
                     const parsed = Number(m[2]) || 0;
-                    // 若 gr[statKey] 沒包含該全屬性才補加，避免重複計算
                     if (typeof val !== 'number') allStatPct += parsed;
                 }
             }
@@ -495,13 +522,26 @@
         .rm-diff-exp   { color: #f87171; font-family: ui-monospace, SFMono-Regular, monospace; font-weight: 600; }
         .rm-allstat-tag { font-size: 10px; color: #a1a1aa; font-family: ui-monospace, SFMono-Regular, monospace; }
 
-        .rm-scroll-tag {
-            display: inline-block; padding: 1px 6px; border-radius: 4px; font-size: 10px;
-            font-family: ui-monospace, SFMono-Regular, monospace; font-weight: 600;
+        /* === 極簡卷軸進度條與獨立加工狀態膠囊 === */
+        .rm-scroll-wrap { display: flex; flex-direction: column; gap: 5px; max-width: 195px; }
+        .rm-scroll-top { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+        .rm-proc-pill {
+            display: inline-flex; align-items: center; gap: 4px;
+            padding: 1px 7px; border-radius: 999px; font-size: 10px; font-weight: 600; letter-spacing: 0.02em;
+            white-space: nowrap;
         }
-        .rm-scroll-tag.clean { background: #18181b; color: #a1a1aa; border: 1px solid #27272a; }
-        .rm-scroll-tag.done  { background: rgba(245, 158, 11, 0.12); color: #fcd34d; border: 1px solid rgba(245, 158, 11, 0.35); }
-        .rm-stats-line { font-size: 11px; color: #a1a1aa; margin-top: 3px; font-family: ui-monospace, SFMono-Regular, monospace; }
+        .rm-proc-pill .rm-dot { width: 5px; height: 5px; border-radius: 999px; display: inline-block; }
+        .rm-proc-pill.processed { background: #141418; color: #e4e4e7; border: 1px solid #34343c; }
+        .rm-proc-pill.processed .rm-dot { background: #4ade80; box-shadow: 0 0 6px rgba(74, 222, 128, 0.6); }
+        .rm-proc-pill.available { background: #0c0c0f; color: #71717a; border: 1px solid #222226; }
+        .rm-proc-pill.available .rm-dot { background: transparent; border: 1px solid #52525b; }
+        .rm-scroll-num { font-family: ui-monospace, SFMono-Regular, monospace; font-size: 10px; color: #a1a1aa; white-space: nowrap; }
+        .rm-hammer-tag { color: #d4d4d8; font-weight: 600; margin-left: 2px; }
+        .rm-scroll-bar { width: 100%; height: 3px; background: #1e1e22; border-radius: 999px; overflow: hidden; }
+        .rm-scroll-fill { height: 100%; background: #52525b; border-radius: 999px; }
+        .rm-scroll-fill.partial { background: #d4d4d8; }
+        .rm-scroll-fill.full { background: #4ade80; }
+        .rm-stats-line { font-size: 11px; color: #8c8c96; margin-top: 5px; font-family: ui-monospace, SFMono-Regular, monospace; }
 
         #rm-detail { margin-top: 14px; padding: 14px 16px; background: #09090b; border: 1px solid #222226; border-radius: 10px; display: none; }
         #rm-detail.show { display: block; }
@@ -524,7 +564,7 @@
     panel.id = 'rm-panel';
     panel.innerHTML = `
         <div id="rm-header">
-            <span id="rm-title">REBIRTH MARKET · v1.1</span>
+            <span id="rm-title">REBIRTH MARKET · v1.2</span>
             <div class="rm-tabs">
                 <button class="rm-tab-btn active" data-tab="boss">BOSS 技能書</button>
                 <button class="rm-tab-btn" data-tab="equip">裝備矩陣</button>
@@ -1102,15 +1142,15 @@
 
             return `
                 <tr class="rm-list-row ${idx === 0 ? 'active' : ''}" data-idx="${idx}">
-                    <td style="padding:8px 8px; color:#71717a;">#${idx + 1}</td>
-                    <td style="padding:8px 8px; font-weight:600; color:#f4f4f5;">${item.zhName}</td>
-                    <td style="padding:8px 8px;" class="rm-mono">${item.totalPct}%${allNote}</td>
-                    <td style="padding:8px 8px;">
-                        <div>${scrollHtml}</div>
+                    <td style="padding:10px 8px; color:#71717a;">#${idx + 1}</td>
+                    <td style="padding:10px 8px; font-weight:600; color:#f4f4f5;">${item.zhName}</td>
+                    <td style="padding:10px 8px;" class="rm-mono">${item.totalPct}%${allNote}</td>
+                    <td style="padding:10px 8px;">
+                        ${scrollHtml}
                         <div class="rm-stats-line">${statsText}</div>
                     </td>
-                    <td style="padding:8px 8px;">${pots || '-'}</td>
-                    <td style="padding:8px 8px; font-weight:700; color:${idx === 0 ? '#4ade80' : '#e4e4e7'}; white-space:nowrap;" class="rm-mono">${formatYi(item.minPrice)}${diffBadge}</td>
+                    <td style="padding:10px 8px;">${pots || '-'}</td>
+                    <td style="padding:10px 8px; font-weight:700; color:${idx === 0 ? '#4ade80' : '#e4e4e7'}; white-space:nowrap;" class="rm-mono">${formatYi(item.minPrice)}${diffBadge}</td>
                 </tr>
             `;
         }).join('');
@@ -1124,15 +1164,15 @@
                 <span>同區間在售中位數：<strong class="rm-mono" style="color:#fafafa;">${entry.listingMedian ? formatYi(entry.listingMedian) : '樣本不足'}</strong> (${entry.listingCount} 筆在售)</span>
                 <span id="rm-ts-result"></span>
             </div>
-            <div style="margin-top:8px; border-top:1px solid #1c1c20; padding-top:8px; max-height:280px; overflow-y:auto;">
+            <div style="margin-top:8px; border-top:1px solid #1c1c20; padding-top:8px; max-height:300px; overflow-y:auto;">
                 <div style="font-size:12px; color:#71717a; margin-bottom:6px;">同區間所有在售裝備（點擊任意一列查詢 7 天成交價）：</div>
                 <table style="width:100%; border-collapse:collapse; font-size:12px; text-align:left;">
                     <thead>
                         <tr style="color:#71717a; border-bottom:1px solid #27272a;">
                             <th style="padding:6px 8px; width:40px;">#</th>
-                            <th style="padding:6px 8px; width:140px;">裝備名稱</th>
-                            <th style="padding:6px 8px; width:68px;">主屬%</th>
-                            <th style="padding:6px 8px; width:210px;">卷軸 / 本身屬性</th>
+                            <th style="padding:6px 8px; width:135px;">裝備名稱</th>
+                            <th style="padding:6px 8px; width:65px;">主屬%</th>
+                            <th style="padding:6px 8px; width:235px;">加工狀態 / 卷軸 / 屬性</th>
                             <th style="padding:6px 8px;">三排潛能</th>
                             <th style="padding:6px 8px; width:155px;">掛單價</th>
                         </tr>
