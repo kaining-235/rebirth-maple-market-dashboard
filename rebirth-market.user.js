@@ -1,8 +1,8 @@
 // ==UserScript==
 // @name         Rebirth Maple 交易所增強儀表板
 // @namespace    https://github.com/kaining-235/rebirth-maple-market-dashboard
-// @version      1.3.1
-// @description  純黑極簡風格 · BOSS 技能書帶圖卡片牆 + 裝備行情熱力圖(三色分段卷軸進度條/剩餘失敗顯示/擴充潛能韓文翻譯)
+// @version      1.3.2
+// @description  純黑極簡風格 · BOSS 技能書帶圖卡片牆 + 裝備行情熱力圖(泡泡魚毛玻璃懸浮鈕/避開官網切換鍵)
 // @match        https://rebirth-maple.com/*
 // @updateURL    https://raw.githubusercontent.com/kaining-235/rebirth-maple-market-dashboard/main/rebirth-market.user.js
 // @downloadURL  https://raw.githubusercontent.com/kaining-235/rebirth-maple-market-dashboard/main/rebirth-market.user.js
@@ -379,12 +379,29 @@
     const style = document.createElement('style');
     style.textContent = `
         #rm-fab {
-            position: fixed; right: 20px; bottom: 20px; z-index: 99999;
-            background: #0a0a0c; color: #f4f4f5; border: 1px solid #2e2e32; border-radius: 999px;
-            padding: 10px 20px; font-size: 13px; font-weight: 600; letter-spacing: 0.02em; cursor: pointer;
-            box-shadow: 0 8px 24px rgba(0,0,0,0.85); transition: all 0.15s ease;
+            position: fixed; right: 20px; bottom: 76px; z-index: 99999;
+            display: inline-flex; align-items: center; gap: 8px;
+            background: rgba(12, 12, 15, 0.86); color: #f4f4f5;
+            backdrop-filter: blur(10px); -webkit-backdrop-filter: blur(10px);
+            border: 1px solid rgba(255, 255, 255, 0.14); border-radius: 999px;
+            padding: 6px 14px 6px 10px; font-size: 12px; font-weight: 600; letter-spacing: 0.04em;
+            cursor: pointer; box-shadow: 0 8px 24px rgba(0, 0, 0, 0.65);
+            transition: all 0.18s ease;
         }
-        #rm-fab:hover { background: #18181b; border-color: #52525b; transform: translateY(-1px); }
+        #rm-fab:hover {
+            background: rgba(20, 24, 30, 0.94);
+            border-color: rgba(56, 189, 248, 0.6);
+            box-shadow: 0 8px 28px rgba(0, 0, 0, 0.85), 0 0 14px rgba(56, 189, 248, 0.25);
+            transform: translateY(-2px);
+        }
+        #rm-fab .rm-fab-icon {
+            width: 24px; height: 24px; object-fit: contain;
+            image-rendering: pixelated;
+            transition: transform 0.2s ease;
+        }
+        #rm-fab:hover .rm-fab-icon {
+            transform: scale(1.12) rotate(-6deg);
+        }
 
         #rm-panel {
             position: fixed; inset: 2.5vh 2.5vw; z-index: 100000;
@@ -613,14 +630,14 @@
     // === 5. 建立面板 DOM ===
     const fab = document.createElement('button');
     fab.id = 'rm-fab';
-    fab.textContent = '市場分析面板';
+    fab.innerHTML = `<img class="rm-fab-icon" src="https://raw.githubusercontent.com/kaining-235/rebirth-maple-market-dashboard/main/images/bubble-fish.png" alt=""><span>市場面板</span>`;
     document.body.appendChild(fab);
 
     const panel = document.createElement('div');
     panel.id = 'rm-panel';
     panel.innerHTML = `
         <div id="rm-header">
-            <span id="rm-title">REBIRTH MARKET · v1.3.1</span>
+            <span id="rm-title">REBIRTH MARKET · v1.3.2</span>
             <div class="rm-tabs">
                 <button class="rm-tab-btn active" data-tab="boss">BOSS 技能書</button>
                 <button class="rm-tab-btn" data-tab="equip">裝備矩陣</button>
