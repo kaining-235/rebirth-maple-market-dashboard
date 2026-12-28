@@ -1,8 +1,8 @@
 // ==UserScript==
 // @name         Rebirth Maple 交易所增強儀表板
 // @namespace    https://github.com/kaining-235/rebirth-maple-market-dashboard
-// @version      1.3
-// @description  純黑極簡風格 · BOSS 技能書帶圖卡片牆 + 裝備行情熱力圖(簡化已加工/可加工標籤、飾品隱藏加工標籤、移除槌子標記)
+// @version      1.3.1
+// @description  純黑極簡風格 · BOSS 技能書帶圖卡片牆 + 裝備行情熱力圖(三色分段卷軸進度條/剩餘失敗顯示/擴充潛能韓文翻譯)
 // @match        https://rebirth-maple.com/*
 // @updateURL    https://raw.githubusercontent.com/kaining-235/rebirth-maple-market-dashboard/main/rebirth-market.user.js
 // @downloadURL  https://raw.githubusercontent.com/kaining-235/rebirth-maple-market-dashboard/main/rebirth-market.user.js
@@ -38,7 +38,7 @@
     const FALLBACK_MONSTERS_URL = '/assets/gameinfo-monsters-CXzqcEbO.json';
     const FALLBACK_ITEMS_URL = '/assets/gameinfo-items-jBXTLEe7.json';
 
-    const CACHE_PREFIX = 'rm_dash_v13_';
+    const CACHE_PREFIX = 'rm_dash_v131_';
     const TS_CACHE_KEY = CACHE_PREFIX + 'ts';
     const LOCALE_CACHE_KEY = CACHE_PREFIX + 'locale';
     const BOSS_CACHE_KEY = CACHE_PREFIX + 'bosses';
@@ -190,15 +190,57 @@
         return (itemCode && localeByCode[itemCode]) || (koName && localeByName[koName]) || koName || '未知物品';
     }
 
-    function formatPotText(text) {
-        if (!text) return '';
-        return text
+    // 潛能韓文翻譯（優先查官方字典，再套用常見潛能詞條對照表）
+    function formatPotText(lineOrText) {
+        const isObj = lineOrText && typeof lineOrText === 'object';
+        const rawText = isObj ? lineOrText.text : lineOrText;
+        const id = isObj ? lineOrText.id : null;
+        if (!rawText && !id) return '';
+
+        if (id && localeByCode[id]) return localeByCode[id];
+        if (rawText && localeByName[rawText]) return localeByName[rawText];
+        if (!rawText) return '';
+
+        return rawText
             .replace(/올스탯/g, '全屬性')
             .replace(/물리방어력/g, '物防')
             .replace(/마법방어력/g, '魔防')
             .replace(/공격력/g, '物攻')
             .replace(/마력/g, '魔攻')
-            .replace(/PK 빙결 무시/g, 'PK冰凍免疫');
+            .replace(/최대\s*HP/gi, '最大HP')
+            .replace(/최대\s*MP/gi, '最大MP')
+            .replace(/크리티컬\s*확률/g, '暴擊率')
+            .replace(/크리티컬\s*데미지/g, '暴擊傷害')
+            .replace(/보스\s*몬스터\s*공격\s*시\s*데미지/g, 'BOSS傷害')
+            .replace(/몬스터\s*방어율\s*무시/g, '無視防禦')
+            .replace(/방어율\s*무시/g, '無視防禦')
+            .replace(/데미지/g, '總傷害')
+            .replace(/명중률|명중치|명중/g, '命中')
+            .replace(/회피율|회피치|회피/g, '迴避')
+            .replace(/이동속도|이속/g, '移動速度')
+            .replace(/점프력|점프/g, '跳躍力')
+            .replace(/아이템\s*드롭률|드롭률/g, '掉寶率')
+            .replace(/메소\s*획득량/g, '楓幣獲得')
+            .replace(/재사용\s*대기시간\s*감소/g, '冷卻減少')
+            .replace(/모든\s*스킬\s*레벨/g, '所有技能等級')
+            .replace(/피격\s*시/g, '被擊中時')
+            .replace(/일정\s*확률로/g, '一定機率')
+            .replace(/무적시간/g, '無敵時間')
+            .replace(/물약\s*회복량/g, '藥水回復')
+            .replace(/HP\s*회복/gi, 'HP回復')
+            .replace(/MP\s*회복/gi, 'MP回復')
+            .replace(/초당/g, '每秒')
+            .replace(/감소/g, '減少')
+            .replace(/증가/g, '增加')
+            .replace(/무시/g, '無視')
+            .replace(/확률/g, '機率')
+            .replace(/PK 빙결 무시/g, 'PK冰凍免疫')
+            .replace(/빙결/g, '冰凍')
+            .replace(/기절/g, '暈眩')
+            .replace(/암흑/g, '黑暗')
+            .replace(/봉인/g, '封印')
+            .replace(/중독/g, '中毒')
+            .replace(/초/g, '秒');
     }
 
     function formatYi(num) {
@@ -208,7 +250,7 @@
         return num.toLocaleString();
     }
 
-    // 解析獨立的加工系統 (m1/m2，飾品類隱藏)、卷軸系統 (e1/e2/e3) 與裝備本身屬性
+    // 解析獨立的加工系統 (m1/m2，飾品類隱藏)、三色分段卷軸進度條 (e1/e2/e3) 與裝備本身屬性
     function formatEquipScrollAndStats(opt, subType) {
         if (!opt || typeof opt !== 'object') return { scrollHtml: '-', statsText: '-' };
 
@@ -223,20 +265,34 @@
                 : `<span class="rm-proc-pill available"><i class="rm-dot"></i>可加工</span>`;
         }
 
-        // 2. 卷軸進度條 (e1 已衝 / e2 總上限 / e3 剩餘)
+        // 2. 三色分段卷軸進度條 (e1 已過 / e2 總上限 / e3 剩餘)
         const used = opt.e1 !== undefined && opt.e1 !== null ? Number(opt.e1) : 0;
         const max = opt.e2 !== undefined && opt.e2 !== null ? Number(opt.e2) : null;
-        const rem = opt.e3 !== undefined && opt.e3 !== null ? Number(opt.e3) : null;
+        const rem = opt.e3 !== undefined && opt.e3 !== null ? Number(opt.e3) : 0;
 
-        const hasScrollData = (max !== null) || (rem !== null) || (used > 0);
-        const totalSlots = max !== null ? max : (rem !== null ? used + rem : 0);
-        const pct = totalSlots > 0 ? Math.min(100, Math.round((used / totalSlots) * 100)) : 0;
-        const fillCls = totalSlots > 0 && used >= totalSlots ? 'full' : (used > 0 ? 'partial' : '');
+        const hasScrollData = (max !== null) || (opt.e3 !== undefined && opt.e3 !== null) || (used > 0);
+        const totalSlots = max !== null ? max : (used + rem);
+        const failed = Math.max(0, totalSlots - used - rem);
 
         let scrollSection = '';
+        let barHtml = '';
         if (hasScrollData) {
             const countText = totalSlots > 0 ? `${used}/${totalSlots}` : `${used}`;
-            scrollSection = `<span class="rm-scroll-num">卷軸 ${countText}</span>`;
+            let remText = '';
+            if (rem > 0) {
+                remText = `<span class="rm-rem-tag">· 剩${rem}</span>`;
+            } else if (totalSlots > 0 && failed > 0) {
+                remText = `<span class="rm-end-tag">· 敗${failed}</span>`;
+            }
+            scrollSection = `<span class="rm-scroll-num">卷軸 ${countText}${remText}</span>`;
+
+            if (totalSlots > 0) {
+                const segs = [];
+                for (let i = 0; i < used; i++) segs.push('<span class="rm-scroll-seg ok" style="flex:1"></span>');
+                for (let i = 0; i < failed; i++) segs.push('<span class="rm-scroll-seg fail" style="flex:1"></span>');
+                for (let i = 0; i < rem; i++) segs.push('<span class="rm-scroll-seg rem" style="flex:1"></span>');
+                barHtml = `<div class="rm-scroll-bar" title="過 ${used} / 敗 ${failed} / 剩 ${rem}">${segs.join('')}</div>`;
+            }
         }
 
         const scrollHtml = (statusPill || scrollSection)
@@ -246,7 +302,7 @@
                         ${statusPill}
                         ${scrollSection}
                     </div>
-                    ${hasScrollData && totalSlots > 0 ? `<div class="rm-scroll-bar"><div class="rm-scroll-fill ${fillCls}" style="width:${pct}%"></div></div>` : ''}
+                    ${barHtml}
                 </div>
             `
             : '-';
@@ -520,8 +576,8 @@
         .rm-diff-exp   { color: #f87171; font-family: ui-monospace, SFMono-Regular, monospace; font-weight: 600; }
         .rm-allstat-tag { font-size: 10px; color: #a1a1aa; font-family: ui-monospace, SFMono-Regular, monospace; }
 
-        /* === 極簡卷軸進度條與獨立加工狀態膠囊 === */
-        .rm-scroll-wrap { display: flex; flex-direction: column; gap: 5px; max-width: 195px; }
+        /* === 三色分段卷軸進度條與獨立加工狀態膠囊 === */
+        .rm-scroll-wrap { display: flex; flex-direction: column; gap: 5px; max-width: 215px; }
         .rm-scroll-top { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
         .rm-proc-pill {
             display: inline-flex; align-items: center; gap: 4px;
@@ -534,10 +590,13 @@
         .rm-proc-pill.available { background: #0c0c0f; color: #71717a; border: 1px solid #222226; }
         .rm-proc-pill.available .rm-dot { background: transparent; border: 1px solid #52525b; }
         .rm-scroll-num { font-family: ui-monospace, SFMono-Regular, monospace; font-size: 10px; color: #a1a1aa; white-space: nowrap; }
-        .rm-scroll-bar { width: 100%; height: 3px; background: #1e1e22; border-radius: 999px; overflow: hidden; }
-        .rm-scroll-fill { height: 100%; background: #52525b; border-radius: 999px; }
-        .rm-scroll-fill.partial { background: #d4d4d8; }
-        .rm-scroll-fill.full { background: #4ade80; }
+        .rm-rem-tag { color: #e4e4e7; font-weight: 600; margin-left: 3px; }
+        .rm-end-tag { color: #71717a; margin-left: 3px; }
+        .rm-scroll-bar { display: flex; gap: 2px; width: 100%; height: 3px; border-radius: 999px; overflow: hidden; }
+        .rm-scroll-seg { height: 100%; border-radius: 1px; }
+        .rm-scroll-seg.ok   { background: #4ade80; }
+        .rm-scroll-seg.fail { background: #7f1d1d; }
+        .rm-scroll-seg.rem  { background: #27272a; }
         .rm-stats-line { font-size: 11px; color: #8c8c96; margin-top: 5px; font-family: ui-monospace, SFMono-Regular, monospace; }
 
         #rm-detail { margin-top: 14px; padding: 14px 16px; background: #09090b; border: 1px solid #222226; border-radius: 10px; display: none; }
@@ -561,7 +620,7 @@
     panel.id = 'rm-panel';
     panel.innerHTML = `
         <div id="rm-header">
-            <span id="rm-title">REBIRTH MARKET · v1.3</span>
+            <span id="rm-title">REBIRTH MARKET · v1.3.1</span>
             <div class="rm-tabs">
                 <button class="rm-tab-btn active" data-tab="boss">BOSS 技能書</button>
                 <button class="rm-tab-btn" data-tab="equip">裝備矩陣</button>
@@ -1070,7 +1129,7 @@
                     buckets[st][tier].push({
                         ...item, totalPct, allStatPct, tier,
                         zhName: getZhName(item.itemName, item.itemCode),
-                        potLines: Object.values(item.itemOption?.g2 || {}).map(l => formatPotText(l.text)).filter(Boolean),
+                        potLines: Object.values(item.itemOption?.g2 || {}).map(l => formatPotText(l)).filter(Boolean),
                     });
                 });
                 await sleep(100);
@@ -1169,7 +1228,7 @@
                             <th style="padding:6px 8px; width:40px;">#</th>
                             <th style="padding:6px 8px; width:135px;">裝備名稱</th>
                             <th style="padding:6px 8px; width:65px;">主屬%</th>
-                            <th style="padding:6px 8px; width:235px;">加工狀態 / 卷軸 / 屬性</th>
+                            <th style="padding:6px 8px; width:245px;">加工狀態 / 卷軸 / 屬性</th>
                             <th style="padding:6px 8px;">三排潛能</th>
                             <th style="padding:6px 8px; width:155px;">掛單價</th>
                         </tr>
