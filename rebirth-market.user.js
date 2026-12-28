@@ -1,8 +1,8 @@
 // ==UserScript==
 // @name         Rebirth Maple 交易所增強儀表板
 // @namespace    https://github.com/kaining-235/rebirth-maple-market-dashboard
-// @version      1.2
-// @description  純黑極簡風格 · BOSS 技能書帶圖卡片牆 + 裝備行情熱力圖(獨立已加工/可加工標籤(m1/m2) + 極簡卷軸進度條 + 去除韓文)
+// @version      1.3
+// @description  純黑極簡風格 · BOSS 技能書帶圖卡片牆 + 裝備行情熱力圖(簡化已加工/可加工標籤、飾品隱藏加工標籤、移除槌子標記)
 // @match        https://rebirth-maple.com/*
 // @updateURL    https://raw.githubusercontent.com/kaining-235/rebirth-maple-market-dashboard/main/rebirth-market.user.js
 // @downloadURL  https://raw.githubusercontent.com/kaining-235/rebirth-maple-market-dashboard/main/rebirth-market.user.js
@@ -38,7 +38,7 @@
     const FALLBACK_MONSTERS_URL = '/assets/gameinfo-monsters-CXzqcEbO.json';
     const FALLBACK_ITEMS_URL = '/assets/gameinfo-items-jBXTLEe7.json';
 
-    const CACHE_PREFIX = 'rm_dash_v12_';
+    const CACHE_PREFIX = 'rm_dash_v13_';
     const TS_CACHE_KEY = CACHE_PREFIX + 'ts';
     const LOCALE_CACHE_KEY = CACHE_PREFIX + 'locale';
     const BOSS_CACHE_KEY = CACHE_PREFIX + 'bosses';
@@ -208,50 +208,48 @@
         return num.toLocaleString();
     }
 
-    // 解析獨立的加工系統 (m1/m2)、卷軸系統 (e1/e2/e3/e5) 與裝備本身屬性
-    function formatEquipScrollAndStats(opt) {
+    // 解析獨立的加工系統 (m1/m2，飾品類隱藏)、卷軸系統 (e1/e2/e3) 與裝備本身屬性
+    function formatEquipScrollAndStats(opt, subType) {
         if (!opt || typeof opt !== 'object') return { scrollHtml: '-', statsText: '-' };
 
-        // 1. 獨立加工系統判斷 (m1 詞條 / m2 狀態)
-        const m1Count = opt.m1 && typeof opt.m1 === 'object' ? Object.keys(opt.m1).length : 0;
-        const m2Val = opt.m2 !== undefined && opt.m2 !== null ? Number(opt.m2) : 0;
-        const isProcessed = m1Count > 0 || m2Val > 0;
-        const procTip = isProcessed
-            ? `已加工（${m1Count > 0 ? m1Count + ' 排詞條' : 'm2=' + m2Val}）`
-            : '尚未加工，可進行加工';
-        const statusPill = isProcessed
-            ? `<span class="rm-proc-pill processed" title="${procTip}"><i class="rm-dot"></i>已加工${m1Count > 0 ? ' ' + m1Count + '排' : ''}</span>`
-            : `<span class="rm-proc-pill available" title="${procTip}"><i class="rm-dot"></i>可加工</span>`;
+        // 1. 獨立加工系統判斷（披風/耳環/墜飾等飾品類不可加工，不顯示標籤）
+        let statusPill = '';
+        if (!COMMON_SUB_TYPES.includes(subType)) {
+            const m1Count = opt.m1 && typeof opt.m1 === 'object' ? Object.keys(opt.m1).length : 0;
+            const m2Val = opt.m2 !== undefined && opt.m2 !== null ? Number(opt.m2) : 0;
+            const isProcessed = m1Count > 0 || m2Val > 0;
+            statusPill = isProcessed
+                ? `<span class="rm-proc-pill processed"><i class="rm-dot"></i>已加工</span>`
+                : `<span class="rm-proc-pill available"><i class="rm-dot"></i>可加工</span>`;
+        }
 
-        // 2. 卷軸進度條 (e1 已衝 / e2 總上限 / e3 剩餘 / e5 鐵鎚)
+        // 2. 卷軸進度條 (e1 已衝 / e2 總上限 / e3 剩餘)
         const used = opt.e1 !== undefined && opt.e1 !== null ? Number(opt.e1) : 0;
         const max = opt.e2 !== undefined && opt.e2 !== null ? Number(opt.e2) : null;
         const rem = opt.e3 !== undefined && opt.e3 !== null ? Number(opt.e3) : null;
-        const hammer = opt.e5 !== undefined && opt.e5 !== null ? Number(opt.e5) : 0;
 
         const hasScrollData = (max !== null) || (rem !== null) || (used > 0);
         const totalSlots = max !== null ? max : (rem !== null ? used + rem : 0);
         const pct = totalSlots > 0 ? Math.min(100, Math.round((used / totalSlots) * 100)) : 0;
         const fillCls = totalSlots > 0 && used >= totalSlots ? 'full' : (used > 0 ? 'partial' : '');
-        const hammerNote = hammer > 0 ? ` <span class="rm-hammer-tag">鎚+${hammer}</span>` : '';
 
         let scrollSection = '';
         if (hasScrollData) {
             const countText = totalSlots > 0 ? `${used}/${totalSlots}` : `${used}`;
-            scrollSection = `
-                <span class="rm-scroll-num">卷軸 ${countText}${hammerNote}</span>
-            `;
+            scrollSection = `<span class="rm-scroll-num">卷軸 ${countText}</span>`;
         }
 
-        const scrollHtml = `
-            <div class="rm-scroll-wrap">
-                <div class="rm-scroll-top">
-                    ${statusPill}
-                    ${scrollSection}
+        const scrollHtml = (statusPill || scrollSection)
+            ? `
+                <div class="rm-scroll-wrap">
+                    <div class="rm-scroll-top">
+                        ${statusPill}
+                        ${scrollSection}
+                    </div>
+                    ${hasScrollData && totalSlots > 0 ? `<div class="rm-scroll-bar"><div class="rm-scroll-fill ${fillCls}" style="width:${pct}%"></div></div>` : ''}
                 </div>
-                ${hasScrollData && totalSlots > 0 ? `<div class="rm-scroll-bar"><div class="rm-scroll-fill ${fillCls}" style="width:${pct}%"></div></div>` : ''}
-            </div>
-        `;
+            `
+            : '-';
 
         // 3. 裝備本身屬性
         const statDefs = [
@@ -536,7 +534,6 @@
         .rm-proc-pill.available { background: #0c0c0f; color: #71717a; border: 1px solid #222226; }
         .rm-proc-pill.available .rm-dot { background: transparent; border: 1px solid #52525b; }
         .rm-scroll-num { font-family: ui-monospace, SFMono-Regular, monospace; font-size: 10px; color: #a1a1aa; white-space: nowrap; }
-        .rm-hammer-tag { color: #d4d4d8; font-weight: 600; margin-left: 2px; }
         .rm-scroll-bar { width: 100%; height: 3px; background: #1e1e22; border-radius: 999px; overflow: hidden; }
         .rm-scroll-fill { height: 100%; background: #52525b; border-radius: 999px; }
         .rm-scroll-fill.partial { background: #d4d4d8; }
@@ -564,7 +561,7 @@
     panel.id = 'rm-panel';
     panel.innerHTML = `
         <div id="rm-header">
-            <span id="rm-title">REBIRTH MARKET · v1.2</span>
+            <span id="rm-title">REBIRTH MARKET · v1.3</span>
             <div class="rm-tabs">
                 <button class="rm-tab-btn active" data-tab="boss">BOSS 技能書</button>
                 <button class="rm-tab-btn" data-tab="equip">裝備矩陣</button>
@@ -1130,7 +1127,7 @@
         const listRows = (entry.allListings || []).map((item, idx) => {
             const pots = item.potLines.map(t => `<span class="rm-badge">${t}</span>`).join('');
             const allNote = item.allStatPct > 0 ? `<div class="rm-allstat-tag">含全${item.allStatPct}%</div>` : '';
-            const { scrollHtml, statsText } = formatEquipScrollAndStats(item.itemOption);
+            const { scrollHtml, statsText } = formatEquipScrollAndStats(item.itemOption, item.itemSubType);
 
             let diffBadge = '';
             if (median && median > 0) {
