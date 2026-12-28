@@ -1,8 +1,8 @@
 // ==UserScript==
 // @name         Rebirth Maple 交易所增強儀表板
-// @namespace    https://github.com/YOUR_GITHUB_USER/rebirth-maple-market-dashboard
-// @version      1.0
-// @description  純黑極簡風格 · BOSS 技能書帶圖卡片牆 + 裝備行情熱力圖(全屬性%併入計算 / 在售中位數 / 7天成交價)
+// @namespace    https://github.com/kaining-235/rebirth-maple-market-dashboard
+// @version      1.1
+// @description  純黑極簡風格 · BOSS 技能書帶圖卡片牆 + 裝備行情熱力圖(卷軸加工/本身屬性/價錢後折溢價%/去除韓文名稱)
 // @match        https://rebirth-maple.com/*
 // @updateURL    https://raw.githubusercontent.com/kaining-235/rebirth-maple-market-dashboard/main/rebirth-market.user.js
 // @downloadURL  https://raw.githubusercontent.com/kaining-235/rebirth-maple-market-dashboard/main/rebirth-market.user.js
@@ -38,7 +38,7 @@
     const FALLBACK_MONSTERS_URL = '/assets/gameinfo-monsters-CXzqcEbO.json';
     const FALLBACK_ITEMS_URL = '/assets/gameinfo-items-jBXTLEe7.json';
 
-    const CACHE_PREFIX = 'rm_dash_v10_';
+    const CACHE_PREFIX = 'rm_dash_v11_';
     const TS_CACHE_KEY = CACHE_PREFIX + 'ts';
     const LOCALE_CACHE_KEY = CACHE_PREFIX + 'locale';
     const BOSS_CACHE_KEY = CACHE_PREFIX + 'bosses';
@@ -208,6 +208,41 @@
         return num.toLocaleString();
     }
 
+    // 解析裝備卷軸加工與本身屬性
+    function formatEquipScrollAndStats(opt) {
+        if (!opt || typeof opt !== 'object') return { scrollHtml: '-', statsText: '-' };
+
+        const used = opt.e1 !== undefined && opt.e1 !== null ? Number(opt.e1) : null;
+        const max = opt.e2 !== undefined && opt.e2 !== null ? Number(opt.e2) : null;
+        const rem = opt.e3 !== undefined && opt.e3 !== null ? Number(opt.e3) : null;
+
+        let scrollHtml = '';
+        if (used !== null && max !== null) {
+            if (used === 0) {
+                scrollHtml = `<span class="rm-scroll-tag clean">未加工 (剩${rem !== null ? rem : max})</span>`;
+            } else {
+                const remStr = rem !== null ? ` · 剩${rem}` : '';
+                scrollHtml = `<span class="rm-scroll-tag done">衝 ${used}/${max}${remStr}</span>`;
+            }
+        }
+
+        const statDefs = [
+            ['c1', '物攻'], ['c2', '魔攻'],
+            ['b1', 'STR'], ['b2', 'DEX'], ['b3', 'INT'], ['b4', 'LUK'],
+            ['c3', '物防'], ['c4', '魔防'],
+        ];
+        const parts = [];
+        statDefs.forEach(([k, label]) => {
+            const v = Number(opt[k]);
+            if (!isNaN(v) && v > 0) parts.push(`${label}+${v}`);
+        });
+
+        return {
+            scrollHtml: scrollHtml || '-',
+            statsText: parts.length ? parts.join(' ') : '-',
+        };
+    }
+
     function calcMainStatPct(g2Obj, statKey) {
         if (!g2Obj) return { totalPct: 0, allStatPct: 0 };
         let mainPct = 0;
@@ -221,7 +256,11 @@
                 allStatPct += allVal;
             } else if (typeof line?.text === 'string' && /(올스탯|全屬性)\s*\+?(\d+)\s*%/.test(line.text)) {
                 const m = line.text.match(/(올스탯|全屬性)\s*\+?(\d+)\s*%/);
-                if (m) allStatPct += Number(m[2]) || 0;
+                if (m) {
+                    const parsed = Number(m[2]) || 0;
+                    // 若 gr[statKey] 沒包含該全屬性才補加，避免重複計算
+                    if (typeof val !== 'number') allStatPct += parsed;
+                }
             }
         });
         return { totalPct: mainPct + allStatPct, allStatPct };
@@ -456,10 +495,18 @@
         .rm-diff-exp   { color: #f87171; font-family: ui-monospace, SFMono-Regular, monospace; font-weight: 600; }
         .rm-allstat-tag { font-size: 10px; color: #a1a1aa; font-family: ui-monospace, SFMono-Regular, monospace; }
 
+        .rm-scroll-tag {
+            display: inline-block; padding: 1px 6px; border-radius: 4px; font-size: 10px;
+            font-family: ui-monospace, SFMono-Regular, monospace; font-weight: 600;
+        }
+        .rm-scroll-tag.clean { background: #18181b; color: #a1a1aa; border: 1px solid #27272a; }
+        .rm-scroll-tag.done  { background: rgba(245, 158, 11, 0.12); color: #fcd34d; border: 1px solid rgba(245, 158, 11, 0.35); }
+        .rm-stats-line { font-size: 11px; color: #a1a1aa; margin-top: 3px; font-family: ui-monospace, SFMono-Regular, monospace; }
+
         #rm-detail { margin-top: 14px; padding: 14px 16px; background: #09090b; border: 1px solid #222226; border-radius: 10px; display: none; }
         #rm-detail.show { display: block; }
         .rm-detail-row { display: flex; flex-wrap: wrap; gap: 16px; margin-top: 6px; align-items: center; }
-        .rm-badge { display: inline-block; padding: 1px 6px; border-radius: 4px; font-size: 10px; background: #18181b; color: #a1a1aa; border: 1px solid #27272a; }
+        .rm-badge { display: inline-block; padding: 1px 6px; border-radius: 4px; font-size: 10px; background: #18181b; color: #a1a1aa; border: 1px solid #27272a; margin-right: 4px; margin-bottom: 2px; }
         .rm-list-row { border-bottom: 1px solid #18181b; cursor: pointer; transition: background 0.1s; }
         .rm-list-row:hover { background: #121216; }
         .rm-list-row.active { background: #18181d; }
@@ -477,7 +524,7 @@
     panel.id = 'rm-panel';
     panel.innerHTML = `
         <div id="rm-header">
-            <span id="rm-title">REBIRTH MARKET · v1.0</span>
+            <span id="rm-title">REBIRTH MARKET · v1.1</span>
             <div class="rm-tabs">
                 <button class="rm-tab-btn active" data-tab="boss">BOSS 技能書</button>
                 <button class="rm-tab-btn" data-tab="equip">裝備矩陣</button>
@@ -1022,7 +1069,7 @@
         const nameEl = detailEl.querySelector('#rm-selected-name');
         if (nameEl) {
             const allNote = item.allStatPct > 0 ? ` (含全屬 ${item.allStatPct}%)` : '';
-            nameEl.innerHTML = `${item.zhName} <span style="color:#71717a; font-weight:400; font-size:12px;">(${item.itemName})</span> <span style="color:#e4e4e7; margin-left:6px;">主屬 ${item.totalPct}%${allNote} · 掛價 ${formatYi(item.minPrice)}</span>`;
+            nameEl.innerHTML = `${item.zhName} <span style="color:#e4e4e7; margin-left:6px; font-weight:500;">主屬 ${item.totalPct}%${allNote} · 掛價 ${formatYi(item.minPrice)}</span>`;
         }
         if (tsEl) tsEl.innerHTML = `<span style="color:#71717a;">正在查詢 ${item.zhName} 的 7 天成交價...</span>`;
         const ts = await fetch7DayMedianOnDemand(item);
@@ -1038,41 +1085,56 @@
     function showCellDetail(entry, cellEl) {
         panel.querySelectorAll('.rm-hm-cell.selected').forEach(el => el.classList.remove('selected'));
         cellEl.classList.add('selected');
+        const median = entry.listingMedian;
+
         const listRows = (entry.allListings || []).map((item, idx) => {
             const pots = item.potLines.map(t => `<span class="rm-badge">${t}</span>`).join('');
             const allNote = item.allStatPct > 0 ? `<div class="rm-allstat-tag">含全${item.allStatPct}%</div>` : '';
+            const { scrollHtml, statsText } = formatEquipScrollAndStats(item.itemOption);
+
+            let diffBadge = '';
+            if (median && median > 0) {
+                const pct = Math.round(((item.minPrice - median) / median) * 100);
+                if (pct < 0) diffBadge = ` <span class="rm-diff-cheap" style="font-size:11px;">(便宜 ${Math.abs(pct)}%)</span>`;
+                else if (pct > 0) diffBadge = ` <span class="rm-diff-exp" style="font-size:11px;">(貴 +${pct}%)</span>`;
+                else diffBadge = ` <span style="color:#71717a; font-size:11px;">(0%)</span>`;
+            }
+
             return `
                 <tr class="rm-list-row ${idx === 0 ? 'active' : ''}" data-idx="${idx}">
-                    <td style="padding:7px 8px; color:#71717a;">#${idx + 1}</td>
-                    <td style="padding:7px 8px;">
-                        <div style="font-weight:600; color:#f4f4f5;">${item.zhName}</div>
-                        <div style="font-size:11px; color:#71717a;">${item.itemName}</div>
+                    <td style="padding:8px 8px; color:#71717a;">#${idx + 1}</td>
+                    <td style="padding:8px 8px; font-weight:600; color:#f4f4f5;">${item.zhName}</td>
+                    <td style="padding:8px 8px;" class="rm-mono">${item.totalPct}%${allNote}</td>
+                    <td style="padding:8px 8px;">
+                        <div>${scrollHtml}</div>
+                        <div class="rm-stats-line">${statsText}</div>
                     </td>
-                    <td style="padding:7px 8px;" class="rm-mono">${item.totalPct}%${allNote}</td>
-                    <td style="padding:7px 8px;">${pots || '-'}</td>
-                    <td style="padding:7px 8px; font-weight:700; color:${idx === 0 ? '#4ade80' : '#e4e4e7'};" class="rm-mono">${formatYi(item.minPrice)}</td>
+                    <td style="padding:8px 8px;">${pots || '-'}</td>
+                    <td style="padding:8px 8px; font-weight:700; color:${idx === 0 ? '#4ade80' : '#e4e4e7'}; white-space:nowrap;" class="rm-mono">${formatYi(item.minPrice)}${diffBadge}</td>
                 </tr>
             `;
         }).join('');
+
         detailEl.classList.add('show');
         detailEl.innerHTML = `
             <div style="font-weight:700; font-size:14px; color:#fafafa;">
-                ${SUB_TYPE_ZH[entry.itemSubType] || entry.itemSubType} · ${entry.tier}% 區間 — 當前檢視：<span id="rm-selected-name"></span>
+                ${SUB_TYPE_ZH[entry.itemSubType] || entry.itemSubType} · ${entry.tier}% 區間 — <span id="rm-selected-name"></span>
             </div>
             <div class="rm-detail-row" style="font-size:13px; margin-bottom:10px; color:#a1a1aa;">
                 <span>同區間在售中位數：<strong class="rm-mono" style="color:#fafafa;">${entry.listingMedian ? formatYi(entry.listingMedian) : '樣本不足'}</strong> (${entry.listingCount} 筆在售)</span>
                 <span id="rm-ts-result"></span>
             </div>
-            <div style="margin-top:8px; border-top:1px solid #1c1c20; padding-top:8px; max-height:260px; overflow-y:auto;">
-                <div style="font-size:12px; color:#71717a; margin-bottom:6px;">同區間所有在售裝備（點擊任意一列可查詢該底子的 7 天成交價）：</div>
+            <div style="margin-top:8px; border-top:1px solid #1c1c20; padding-top:8px; max-height:280px; overflow-y:auto;">
+                <div style="font-size:12px; color:#71717a; margin-bottom:6px;">同區間所有在售裝備（點擊任意一列查詢 7 天成交價）：</div>
                 <table style="width:100%; border-collapse:collapse; font-size:12px; text-align:left;">
                     <thead>
                         <tr style="color:#71717a; border-bottom:1px solid #27272a;">
-                            <th style="padding:5px 8px; width:45px;">#</th>
-                            <th style="padding:5px 8px;">裝備底子</th>
-                            <th style="padding:5px 8px; width:75px;">主屬%</th>
-                            <th style="padding:5px 8px;">三排潛能</th>
-                            <th style="padding:5px 8px; width:90px;">掛單價</th>
+                            <th style="padding:6px 8px; width:40px;">#</th>
+                            <th style="padding:6px 8px; width:140px;">裝備名稱</th>
+                            <th style="padding:6px 8px; width:68px;">主屬%</th>
+                            <th style="padding:6px 8px; width:210px;">卷軸 / 本身屬性</th>
+                            <th style="padding:6px 8px;">三排潛能</th>
+                            <th style="padding:6px 8px; width:155px;">掛單價</th>
                         </tr>
                     </thead>
                     <tbody>${listRows}</tbody>
