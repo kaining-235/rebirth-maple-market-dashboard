@@ -1,8 +1,8 @@
 // ==UserScript==
 // @name         Rebirth Maple 交易所增強儀表板
 // @namespace    https://github.com/kaining-235/rebirth-maple-market-dashboard
-// @version      1.5.1
-// @description  純黑極簡風格 · BOSS 技能書卡片牆 + 裝備行情熱力圖 + 三幣值聯動換算 & 奇幻方塊現金道具行情
+// @version      1.5.2
+// @description  純黑極簡風格 · BOSS 技能書自動加載卡片牆 + 裝備行情熱力圖 + 三幣值聯動換算 & 現金道具行情(奇幻方塊/每週成長禮包)
 // @match        https://rebirth-maple.com/*
 // @updateURL    https://raw.githubusercontent.com/kaining-235/rebirth-maple-market-dashboard/main/rebirth-market.user.js
 // @downloadURL  https://raw.githubusercontent.com/kaining-235/rebirth-maple-market-dashboard/main/rebirth-market.user.js
@@ -655,7 +655,7 @@
     panel.id = 'rm-panel';
     panel.innerHTML = `
         <div id="rm-header">
-            <span id="rm-title">REBIRTH MARKET · v1.5.1</span>
+            <span id="rm-title">REBIRTH MARKET · v1.5.2</span>
             <div class="rm-tabs">
                 <button class="rm-tab-btn active" data-tab="boss">BOSS 技能書</button>
                 <button class="rm-tab-btn" data-tab="equip">裝備矩陣</button>
@@ -737,7 +737,7 @@
                 <div class="rm-sec-title">宇宙里程兌換券行情</div>
                 <div id="rm-rate-table-wrap"></div>
 
-                <div class="rm-sec-title">現金道具行情（奇幻方塊）</div>
+                <div class="rm-sec-title">現金道具行情（奇幻方塊 / 每週成長禮包）</div>
                 <div id="rm-cash-table-wrap"></div>
             </div>
         </div>
@@ -772,6 +772,7 @@
     let currentJobScanToken = 0;
     let currentBossScanToken = 0;
     let isBossScanning = false;
+    let bossAutoScannedOnce = false;
     let rateItems = [];
     let cashItems = [];
     let bestMesoPerPoint = null;
@@ -825,7 +826,12 @@
         panel.classList.toggle('open');
         if (panel.classList.contains('open')) {
             loadOfficialLocale();
-            initBossTab();
+            initBossTab().then(() => {
+                if (!bossAutoScannedOnce && !isBossScanning) {
+                    bossAutoScannedOnce = true;
+                    scanAllBossSkillBooks();
+                }
+            });
         }
     };
     panel.querySelector('#rm-close').onclick = () => panel.classList.remove('open');
@@ -951,7 +957,7 @@
         throw new Error('HTTP 429');
     }
 
-    // === 7. 三幣值換算、7 天波動追蹤 & 奇幻方塊現金道具模組 ===
+    // === 7. 三幣值換算、7 天波動追蹤 & 現金道具模組 ===
     function parseVoucherDenomination(name) {
         const m = String(name || '').match(/([\d,]+)/);
         return m ? Number(m[1].replace(/,/g, '')) : null;
@@ -980,13 +986,15 @@
     }
 
     async function scanMileageRates() {
-        rateStatusEl.textContent = '1/3 正在抓取宇宙里程兌換券與奇幻方塊...';
+        rateStatusEl.textContent = '1/2 正在抓取宇宙里程兌換券與現金道具...';
         try {
             const mileageUrl = `/api/marketplace/items/grouped?itemName=${encodeURIComponent('유니버스마일리지')}&size=20`;
             const cubeUrl = `/api/marketplace/items/grouped?itemName=${encodeURIComponent('미라클 큐브')}&size=20`;
-            const [mileageJson, cubeJson] = await Promise.all([
+            const pkgUrl = `/api/marketplace/items/grouped?itemName=${encodeURIComponent('주간 성장 패키지')}&size=20`;
+            const [mileageJson, cubeJson, pkgJson] = await Promise.all([
                 fetchJsonWithRetry(mileageUrl, 2),
                 fetchJsonWithRetry(cubeUrl, 2),
+                fetchJsonWithRetry(pkgUrl, 2),
             ]);
 
             const rawMileage = mileageJson?.data?.items || [];
@@ -1008,8 +1016,7 @@
                 .filter(Boolean)
                 .sort((a, b) => a.mesoPerPointGross - b.mesoPerPointGross);
 
-            const rawCube = cubeJson?.data?.items || [];
-            cashItems = rawCube
+            const rawCubes = (cubeJson?.data?.items || [])
                 .filter(x => x && x.minPrice > 0)
                 .map(x => {
                     const pack = parsePackCount(x.itemName);
@@ -1027,6 +1034,23 @@
                 })
                 .sort((a, b) => a.unitPrice - b.unitPrice);
 
+            const rawPkgs = (pkgJson?.data?.items || [])
+                .filter(x => x && x.minPrice > 0)
+                .map(x => ({
+                    code: x.itemCode,
+                    mainType: x.itemMainType || 'CONSUME',
+                    subType: x.itemSubType || 'Consume',
+                    name: getZhName(x.itemName, x.itemCode),
+                    pack: 1,
+                    minPrice: x.minPrice,
+                    unitPrice: x.minPrice,
+                    count: x.onSaleCount || 0,
+                    ts: null,
+                }))
+                .sort((a, b) => a.unitPrice - b.unitPrice);
+
+            cashItems = [...rawCubes, ...rawPkgs];
+
             renderMileageRates();
 
             const allToFetch = [...rateItems, ...cashItems];
@@ -1037,7 +1061,7 @@
                 renderMileageRates();
                 if (!target.ts.fromCache) await sleep(90);
             }
-            rateStatusEl.textContent = `完成 · 里程券 ${rateItems.length} 種 / 奇幻方塊 ${cashItems.length} 項 · ${new Date().toLocaleTimeString()}`;
+            rateStatusEl.textContent = `完成 · 里程券 ${rateItems.length} 種 / 現金道具 ${cashItems.length} 項 · ${new Date().toLocaleTimeString()}`;
         } catch (err) {
             rateStatusEl.textContent = `抓取失敗: ${err.message}`;
         }
@@ -1130,20 +1154,21 @@
             `;
         }
 
-        // 渲染奇幻方塊（現金道具行情）
+        // 渲染現金道具行情（奇幻方塊 / 每週成長禮包）
         if (!cashItems.length) {
-            cashTableWrapEl.innerHTML = `<p style="color:#71717a;">目前交易所沒有在售的奇幻方塊。</p>`;
+            cashTableWrapEl.innerHTML = `<p style="color:#71717a;">目前交易所沒有在售的奇幻方塊或每週成長禮包。</p>`;
         } else {
-            const cashRows = cashItems.map((it, idx) => {
+            const cashRows = cashItems.map(it => {
                 const medianTxt = it.ts?.median ? formatYi(it.ts.median) : '-';
                 const netMeso = it.unitPrice * taxMul;
+                const unitSuffix = it.subType === 'Cube' ? ' / 顆' : ' / 份';
                 const twdUnitTxt = bestMesoPerTwd
-                    ? `NT$ ${(netMeso / bestMesoPerTwd).toFixed(2)} / 顆`
+                    ? `NT$ ${(netMeso / bestMesoPerTwd).toFixed(2)}${unitSuffix}`
                     : '-';
                 const packNote = it.pack > 1 ? `（單顆 ${formatYi(it.unitPrice)}）` : '';
                 return `
-                    <tr class="${idx === 0 && cashItems.length > 1 ? 'is-best' : ''}">
-                        <td style="font-weight:600; color:#fafafa;">${it.name}${idx === 0 && cashItems.length > 1 ? '<span class="rm-best-badge">單顆最省</span>' : ''}</td>
+                    <tr>
+                        <td style="font-weight:600; color:#fafafa;">${it.name}</td>
                         <td class="rm-mono">${it.count} 筆</td>
                         <td class="rm-mono" style="color:#f4f4f5; font-weight:700;">${formatYi(it.minPrice)}<span style="font-size:11px; color:#a1a1aa; font-weight:400;">${packNote}</span></td>
                         <td class="rm-mono">${medianTxt}</td>
@@ -1180,7 +1205,7 @@
             bossListCache = cached.list;
             hydrateBookPricesFromCache();
             renderBossCards();
-            bossStatusEl.textContent = `已載入 ${bossListCache.length} 隻 BOSS [快取] · 點擊「掃描全部市價並排序」更新價格`;
+            bossStatusEl.textContent = `已載入 ${bossListCache.length} 隻 BOSS [快取] · 自動掃描最新市價中...`;
             return;
         }
 
@@ -1230,7 +1255,7 @@
             saveJsonStorage(BOSS_CACHE_KEY, { t: Date.now(), list: bosses });
             hydrateBookPricesFromCache();
             renderBossCards();
-            bossStatusEl.textContent = `共載入 ${bosses.length} 隻 BOSS · 點擊「掃描全部市價並排序」抓取價格`;
+            bossStatusEl.textContent = `共載入 ${bosses.length} 隻 BOSS · 正在背景掃描市價...`;
         } catch (err) {
             bossStatusEl.textContent = `載入失敗: ${err.message}`;
         }
