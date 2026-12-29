@@ -1,8 +1,8 @@
 // ==UserScript==
 // @name         Rebirth Maple 交易所增強儀表板
 // @namespace    https://github.com/kaining-235/rebirth-maple-market-dashboard
-// @version      1.5
-// @description  純黑極簡風格 · BOSS 技能書卡片牆 + 裝備行情熱力圖 + 三幣值聯動換算(含7天波動追蹤與賣方手續費開關)
+// @version      1.5.1
+// @description  純黑極簡風格 · BOSS 技能書卡片牆 + 裝備行情熱力圖 + 三幣值聯動換算 & 奇幻方塊現金道具行情
 // @match        https://rebirth-maple.com/*
 // @updateURL    https://raw.githubusercontent.com/kaining-235/rebirth-maple-market-dashboard/main/rebirth-market.user.js
 // @downloadURL  https://raw.githubusercontent.com/kaining-235/rebirth-maple-market-dashboard/main/rebirth-market.user.js
@@ -478,7 +478,7 @@
         }
         .rm-status-text { color: #71717a; font-size: 12px; margin-left: auto; font-variant-numeric: tabular-nums; }
 
-        /* === 三幣值換算分頁樣式 === */
+        /* === 三幣值換算 & 現金道具分頁樣式 === */
         .rm-rate-grid {
             display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 12px; margin-bottom: 16px;
         }
@@ -518,6 +518,10 @@
             border-radius: 5px; padding: 2px 5px; font-family: ui-monospace, SFMono-Regular, monospace; font-size: 12px; text-align: center;
         }
 
+        .rm-sec-title {
+            font-size: 12px; font-weight: 700; color: #a1a1aa; letter-spacing: 0.04em;
+            margin: 18px 0 8px; display: flex; align-items: center; gap: 8px;
+        }
         .rm-rate-table { width: 100%; border-collapse: collapse; font-size: 13px; background: #09090b; border: 1px solid #1e1e22; border-radius: 10px; overflow: hidden; }
         .rm-rate-table th, .rm-rate-table td { padding: 12px 14px; border-bottom: 1px solid #1a1a1e; text-align: left; }
         .rm-rate-table th { background: #0e0e11; color: #a1a1aa; font-size: 12px; font-weight: 600; }
@@ -651,7 +655,7 @@
     panel.id = 'rm-panel';
     panel.innerHTML = `
         <div id="rm-header">
-            <span id="rm-title">REBIRTH MARKET · v1.5</span>
+            <span id="rm-title">REBIRTH MARKET · v1.5.1</span>
             <div class="rm-tabs">
                 <button class="rm-tab-btn active" data-tab="boss">BOSS 技能書</button>
                 <button class="rm-tab-btn" data-tab="equip">裝備矩陣</button>
@@ -687,7 +691,7 @@
                 <div id="rm-detail"></div>
             </div>
 
-            <!-- 分頁 3：三幣值聯動換算 & 波動追蹤 -->
+            <!-- 分頁 3：三幣值聯動換算 & 波動追蹤 & 現金道具 -->
             <div id="rm-view-rate" class="rm-view">
                 <div class="rm-toolbar">
                     <button id="rm-scan-rate" class="rm-btn primary">重新抓取最新市價與波動</button>
@@ -697,7 +701,7 @@
                         <input id="rm-tax-pct" class="rm-tax-input" type="number" step="0.5" min="0" max="50" value="5" />
                         <span>%</span>
                     </label>
-                    <span id="rm-rate-status" class="rm-status-text">點擊按鈕或切換至此分頁自動掃描在售兌換券與 7 天波動</span>
+                    <span id="rm-rate-status" class="rm-status-text">點擊按鈕或切換至此分頁自動掃描在售兌換券與現金道具</span>
                 </div>
 
                 <div id="rm-rate-kpis" class="rm-rate-grid"></div>
@@ -730,7 +734,11 @@
                     </div>
                 </div>
 
+                <div class="rm-sec-title">宇宙里程兌換券行情</div>
                 <div id="rm-rate-table-wrap"></div>
+
+                <div class="rm-sec-title">現金道具行情（奇幻方塊）</div>
+                <div id="rm-cash-table-wrap"></div>
             </div>
         </div>
     `;
@@ -749,6 +757,7 @@
     const rateStatusEl = panel.querySelector('#rm-rate-status');
     const rateKpisEl = panel.querySelector('#rm-rate-kpis');
     const rateTableWrapEl = panel.querySelector('#rm-rate-table-wrap');
+    const cashTableWrapEl = panel.querySelector('#rm-cash-table-wrap');
     const planSelect = panel.querySelector('#rm-plan-select');
     const rateBaseInput = panel.querySelector('#rm-rate-base');
     const taxToggle = panel.querySelector('#rm-tax-toggle');
@@ -764,6 +773,7 @@
     let currentBossScanToken = 0;
     let isBossScanning = false;
     let rateItems = [];
+    let cashItems = [];
     let bestMesoPerPoint = null;
     let bestMesoPerTwd = null;
 
@@ -807,7 +817,7 @@
             btn.classList.add('active');
             panel.querySelector(`#rm-view-${btn.dataset.tab}`).classList.add('active');
             if (btn.dataset.tab === 'boss') initBossTab();
-            if (btn.dataset.tab === 'rate' && !rateItems.length) scanMileageRates();
+            if (btn.dataset.tab === 'rate' && !rateItems.length && !cashItems.length) scanMileageRates();
         };
     });
 
@@ -941,13 +951,18 @@
         throw new Error('HTTP 429');
     }
 
-    // === 7. 三幣值換算與 7 天波動追蹤模組 ===
+    // === 7. 三幣值換算、7 天波動追蹤 & 奇幻方塊現金道具模組 ===
     function parseVoucherDenomination(name) {
         const m = String(name || '').match(/([\d,]+)/);
         return m ? Number(m[1].replace(/,/g, '')) : null;
     }
 
-    async function fetchMileage7DayMedian(itemCode, mainType, subType) {
+    function parsePackCount(name) {
+        const m = String(name || '').match(/(\d+)\s*개/);
+        return m ? Number(m[1]) : 1;
+    }
+
+    async function fetchItem7DayMedian(itemCode, mainType, subType) {
         const cached = getCachedMap(MILEAGE_TS_CACHE_KEY, itemCode, TS_TTL_MS);
         if (cached !== undefined) return { ...cached, fromCache: true };
 
@@ -965,12 +980,17 @@
     }
 
     async function scanMileageRates() {
-        rateStatusEl.textContent = '1/2 正在抓取交易所宇宙里程兌換券...';
+        rateStatusEl.textContent = '1/3 正在抓取宇宙里程兌換券與奇幻方塊...';
         try {
-            const url = `/api/marketplace/items/grouped?itemName=${encodeURIComponent('유니버스마일리지')}&size=20`;
-            const json = await fetchJsonWithRetry(url, 2);
-            const raw = json?.data?.items || [];
-            const parsed = raw
+            const mileageUrl = `/api/marketplace/items/grouped?itemName=${encodeURIComponent('유니버스마일리지')}&size=20`;
+            const cubeUrl = `/api/marketplace/items/grouped?itemName=${encodeURIComponent('미라클 큐브')}&size=20`;
+            const [mileageJson, cubeJson] = await Promise.all([
+                fetchJsonWithRetry(mileageUrl, 2),
+                fetchJsonWithRetry(cubeUrl, 2),
+            ]);
+
+            const rawMileage = mileageJson?.data?.items || [];
+            rateItems = rawMileage
                 .map(x => {
                     const denom = parseVoucherDenomination(x.itemName);
                     return denom && x.minPrice > 0 ? {
@@ -988,16 +1008,36 @@
                 .filter(Boolean)
                 .sort((a, b) => a.mesoPerPointGross - b.mesoPerPointGross);
 
-            rateItems = parsed;
+            const rawCube = cubeJson?.data?.items || [];
+            cashItems = rawCube
+                .filter(x => x && x.minPrice > 0)
+                .map(x => {
+                    const pack = parsePackCount(x.itemName);
+                    return {
+                        code: x.itemCode,
+                        mainType: x.itemMainType || 'CONSUME',
+                        subType: x.itemSubType || 'Cube',
+                        name: getZhName(x.itemName, x.itemCode),
+                        pack,
+                        minPrice: x.minPrice,
+                        unitPrice: x.minPrice / pack,
+                        count: x.onSaleCount || 0,
+                        ts: null,
+                    };
+                })
+                .sort((a, b) => a.unitPrice - b.unitPrice);
+
             renderMileageRates();
 
-            for (let i = 0; i < rateItems.length; i++) {
-                rateStatusEl.textContent = `2/2 查詢 7 天成交波動 (${i + 1}/${rateItems.length})...`;
-                rateItems[i].ts = await fetchMileage7DayMedian(rateItems[i].code, rateItems[i].mainType, rateItems[i].subType);
+            const allToFetch = [...rateItems, ...cashItems];
+            for (let i = 0; i < allToFetch.length; i++) {
+                const target = allToFetch[i];
+                rateStatusEl.textContent = `2/2 查詢 7 天成交波動 (${i + 1}/${allToFetch.length})...`;
+                target.ts = await fetchItem7DayMedian(target.code, target.mainType, target.subType);
                 renderMileageRates();
-                if (!rateItems[i].ts.fromCache) await sleep(90);
+                if (!target.ts.fromCache) await sleep(90);
             }
-            rateStatusEl.textContent = `完成 · 共 ${rateItems.length} 種面額在售 · ${new Date().toLocaleTimeString()}`;
+            rateStatusEl.textContent = `完成 · 里程券 ${rateItems.length} 種 / 奇幻方塊 ${cashItems.length} 項 · ${new Date().toLocaleTimeString()}`;
         } catch (err) {
             rateStatusEl.textContent = `抓取失敗: ${err.message}`;
         }
@@ -1024,72 +1064,111 @@
             rateTableWrapEl.innerHTML = `<p style="color:#71717a;">目前交易所沒有在售的宇宙里程兌換券。</p>`;
             bestMesoPerPoint = null;
             bestMesoPerTwd = null;
-            return;
+        } else {
+            const twdToMileage = getTwdToMileage();
+            const best = rateItems[0];
+            bestMesoPerPoint = best.mesoPerPointGross * taxMul;
+            bestMesoPerTwd = bestMesoPerPoint * twdToMileage;
+            const twdPerYi = 1e8 / bestMesoPerTwd;
+
+            const bestWave = formatWaveBadge(best.minPrice, best.ts);
+            const bestMedianTxt = best.ts?.median ? `7天均價 ${formatYi(best.ts.median)}` : '正在查詢波動...';
+
+            rateKpisEl.innerHTML = `
+                <div class="rm-kpi-card best">
+                    <div class="rm-kpi-label">目前最划算面額${isNet ? ' (扣稅實拿)' : ''}</div>
+                    <div class="rm-kpi-value">${best.denom.toLocaleString()} 點</div>
+                    <div class="rm-kpi-sub">最低 ${formatYi(best.minPrice)} · 在售 ${best.count} 筆</div>
+                </div>
+                <div class="rm-kpi-card">
+                    <div class="rm-kpi-label">當前比值 (1 億楓幣 ≈ 台幣)</div>
+                    <div class="rm-kpi-value">NT$ ${twdPerYi.toFixed(2)}</div>
+                    <div class="rm-kpi-sub">1 台幣 ≈ ${formatYi(bestMesoPerTwd)}</div>
+                </div>
+                <div class="rm-kpi-card">
+                    <div class="rm-kpi-label">里程 7 天價格波動</div>
+                    <div class="rm-kpi-value" style="font-size:18px;">${bestWave}</div>
+                    <div class="rm-kpi-sub">${bestMedianTxt}</div>
+                </div>
+            `;
+
+            const rows = rateItems.map((it, idx) => {
+                const effMesoPerPoint = it.mesoPerPointGross * taxMul;
+                const mesoPer1k = effMesoPerPoint * 1000;
+                const twdCost = it.denom / twdToMileage;
+                const yiPerTwd = (effMesoPerPoint * twdToMileage) / 1e8;
+                const twdPerYiRow = 1e8 / (effMesoPerPoint * twdToMileage);
+                const medianTxt = it.ts?.median ? formatYi(it.ts.median) : '-';
+                return `
+                    <tr class="${idx === 0 ? 'is-best' : ''}">
+                        <td style="font-weight:600; color:#fafafa;">${it.name}${idx === 0 ? '<span class="rm-best-badge">最划算</span>' : ''}</td>
+                        <td class="rm-mono">${it.count} 筆</td>
+                        <td class="rm-mono" style="color:${idx === 0 ? '#4ade80' : '#f4f4f5'}; font-weight:700;">${formatYi(it.minPrice)}</td>
+                        <td class="rm-mono">${medianTxt}</td>
+                        <td>${formatWaveBadge(it.minPrice, it.ts)}</td>
+                        <td class="rm-mono">${formatYi(mesoPer1k)}</td>
+                        <td class="rm-mono">NT$ ${twdPerYiRow.toFixed(2)}<div style="font-size:10px; color:#71717a;">1NT$=${yiPerTwd.toFixed(2)}億 · 單張NT$${twdCost.toFixed(0)}</div></td>
+                    </tr>
+                `;
+            }).join('');
+
+            rateTableWrapEl.innerHTML = `
+                <table class="rm-rate-table">
+                    <thead>
+                        <tr>
+                            <th>兌換券面額</th>
+                            <th>在售</th>
+                            <th>最低掛價</th>
+                            <th>7天中位數</th>
+                            <th>波動狀態</th>
+                            <th>每 1,000 點 ≈ 楓幣${isNet ? ' (實拿)' : ''}</th>
+                            <th>折合 1 億台幣成本</th>
+                        </tr>
+                    </thead>
+                    <tbody>${rows}</tbody>
+                </table>
+            `;
         }
 
-        const twdToMileage = getTwdToMileage();
-        const best = rateItems[0];
-        bestMesoPerPoint = best.mesoPerPointGross * taxMul;
-        bestMesoPerTwd = bestMesoPerPoint * twdToMileage;
-        const twdPerYi = 1e8 / bestMesoPerTwd;
-
-        const bestWave = formatWaveBadge(best.minPrice, best.ts);
-        const bestMedianTxt = best.ts?.median ? `7天均價 ${formatYi(best.ts.median)}` : '正在查詢波動...';
-
-        rateKpisEl.innerHTML = `
-            <div class="rm-kpi-card best">
-                <div class="rm-kpi-label">目前最划算面額${isNet ? ' (扣稅實拿)' : ''}</div>
-                <div class="rm-kpi-value">${best.denom.toLocaleString()} 點</div>
-                <div class="rm-kpi-sub">最低 ${formatYi(best.minPrice)} · 在售 ${best.count} 筆</div>
-            </div>
-            <div class="rm-kpi-card">
-                <div class="rm-kpi-label">當前比值 (1 億楓幣 ≈ 台幣)</div>
-                <div class="rm-kpi-value">NT$ ${twdPerYi.toFixed(2)}</div>
-                <div class="rm-kpi-sub">1 台幣 ≈ ${formatYi(bestMesoPerTwd)}</div>
-            </div>
-            <div class="rm-kpi-card">
-                <div class="rm-kpi-label">7 天價格波動</div>
-                <div class="rm-kpi-value" style="font-size:18px;">${bestWave}</div>
-                <div class="rm-kpi-sub">${bestMedianTxt}</div>
-            </div>
-        `;
-
-        const rows = rateItems.map((it, idx) => {
-            const effMesoPerPoint = it.mesoPerPointGross * taxMul;
-            const mesoPer1k = effMesoPerPoint * 1000;
-            const twdCost = it.denom / twdToMileage;
-            const yiPerTwd = (effMesoPerPoint * twdToMileage) / 1e8;
-            const twdPerYiRow = 1e8 / (effMesoPerPoint * twdToMileage);
-            const medianTxt = it.ts?.median ? formatYi(it.ts.median) : '-';
-            return `
-                <tr class="${idx === 0 ? 'is-best' : ''}">
-                    <td style="font-weight:600; color:#fafafa;">${it.name}${idx === 0 ? '<span class="rm-best-badge">最划算</span>' : ''}</td>
-                    <td class="rm-mono">${it.count} 筆</td>
-                    <td class="rm-mono" style="color:${idx === 0 ? '#4ade80' : '#f4f4f5'}; font-weight:700;">${formatYi(it.minPrice)}</td>
-                    <td class="rm-mono">${medianTxt}</td>
-                    <td>${formatWaveBadge(it.minPrice, it.ts)}</td>
-                    <td class="rm-mono">${formatYi(mesoPer1k)}</td>
-                    <td class="rm-mono">NT$ ${twdPerYiRow.toFixed(2)}<div style="font-size:10px; color:#71717a;">1NT$=${yiPerTwd.toFixed(2)}億 · 單張NT$${twdCost.toFixed(0)}</div></td>
-                </tr>
-            `;
-        }).join('');
-
-        rateTableWrapEl.innerHTML = `
-            <table class="rm-rate-table">
-                <thead>
-                    <tr>
-                        <th>兌換券面額</th>
-                        <th>在售</th>
-                        <th>最低掛價</th>
-                        <th>7天中位數</th>
-                        <th>波動狀態</th>
-                        <th>每 1,000 點 ≈ 楓幣${isNet ? ' (實拿)' : ''}</th>
-                        <th>折合 1 億台幣成本</th>
+        // 渲染奇幻方塊（現金道具行情）
+        if (!cashItems.length) {
+            cashTableWrapEl.innerHTML = `<p style="color:#71717a;">目前交易所沒有在售的奇幻方塊。</p>`;
+        } else {
+            const cashRows = cashItems.map((it, idx) => {
+                const medianTxt = it.ts?.median ? formatYi(it.ts.median) : '-';
+                const netMeso = it.unitPrice * taxMul;
+                const twdUnitTxt = bestMesoPerTwd
+                    ? `NT$ ${(netMeso / bestMesoPerTwd).toFixed(2)} / 顆`
+                    : '-';
+                const packNote = it.pack > 1 ? `（單顆 ${formatYi(it.unitPrice)}）` : '';
+                return `
+                    <tr class="${idx === 0 && cashItems.length > 1 ? 'is-best' : ''}">
+                        <td style="font-weight:600; color:#fafafa;">${it.name}${idx === 0 && cashItems.length > 1 ? '<span class="rm-best-badge">單顆最省</span>' : ''}</td>
+                        <td class="rm-mono">${it.count} 筆</td>
+                        <td class="rm-mono" style="color:#f4f4f5; font-weight:700;">${formatYi(it.minPrice)}<span style="font-size:11px; color:#a1a1aa; font-weight:400;">${packNote}</span></td>
+                        <td class="rm-mono">${medianTxt}</td>
+                        <td>${formatWaveBadge(it.minPrice, it.ts)}</td>
+                        <td class="rm-mono" style="color:#4ade80; font-weight:700;">${twdUnitTxt}</td>
                     </tr>
-                </thead>
-                <tbody>${rows}</tbody>
-            </table>
-        `;
+                `;
+            }).join('');
+
+            cashTableWrapEl.innerHTML = `
+                <table class="rm-rate-table">
+                    <thead>
+                        <tr>
+                            <th>道具名稱</th>
+                            <th>在售</th>
+                            <th>最低掛價</th>
+                            <th>7天中位數</th>
+                            <th>波動狀態</th>
+                            <th>折合台幣單價${isNet ? ' (扣稅後)' : ''}</th>
+                        </tr>
+                    </thead>
+                    <tbody>${cashRows}</tbody>
+                </table>
+            `;
+        }
     }
 
     // === 8. BOSS 卡片牆模組 ===
