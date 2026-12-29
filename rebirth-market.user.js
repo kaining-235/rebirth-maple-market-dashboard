@@ -1,8 +1,8 @@
 // ==UserScript==
 // @name         Rebirth Maple 交易所增強儀表板
 // @namespace    https://github.com/kaining-235/rebirth-maple-market-dashboard
-// @version      1.3.2
-// @description  純黑極簡風格 · BOSS 技能書帶圖卡片牆 + 裝備行情熱力圖(泡泡魚毛玻璃懸浮鈕/避開官網切換鍵)
+// @version      1.4
+// @description  純黑極簡風格 · BOSS 技能書卡片牆 + 裝備行情熱力圖 + 宇宙里程幣值換算與雙向試算機
 // @match        https://rebirth-maple.com/*
 // @updateURL    https://raw.githubusercontent.com/kaining-235/rebirth-maple-market-dashboard/main/rebirth-market.user.js
 // @downloadURL  https://raw.githubusercontent.com/kaining-235/rebirth-maple-market-dashboard/main/rebirth-market.user.js
@@ -44,7 +44,9 @@
     const BOSS_CACHE_KEY = CACHE_PREFIX + 'bosses';
     const BOOK_PRICE_CACHE_KEY = CACHE_PREFIX + 'book_price';
     const BOOK_TS_CACHE_KEY = CACHE_PREFIX + 'book_ts';
+    const RATE_KEY = CACHE_PREFIX + 'twd_to_mileage';
 
+    const DEFAULT_TWD_TO_MILEAGE = 53.33;         // NT$60=400金幣, 200,000點=24,999金幣 ≈ 53.33 點/台幣
     const TS_TTL_MS = 2 * 60 * 60 * 1000;         // 7天成交價快取 2 小時
     const LOCALE_TTL_MS = 24 * 60 * 60 * 1000;    // 繁中字典與BOSS清單快取 24 小時
     const BOOK_PRICE_TTL_MS = 15 * 60 * 1000;     // 技能書市價快取 15 分鐘
@@ -190,7 +192,6 @@
         return (itemCode && localeByCode[itemCode]) || (koName && localeByName[koName]) || koName || '未知物品';
     }
 
-    // 潛能韓文翻譯（優先查官方字典，再套用常見潛能詞條對照表）
     function formatPotText(lineOrText) {
         const isObj = lineOrText && typeof lineOrText === 'object';
         const rawText = isObj ? lineOrText.text : lineOrText;
@@ -250,11 +251,9 @@
         return num.toLocaleString();
     }
 
-    // 解析獨立的加工系統 (m1/m2，飾品類隱藏)、三色分段卷軸進度條 (e1/e2/e3) 與裝備本身屬性
     function formatEquipScrollAndStats(opt, subType) {
         if (!opt || typeof opt !== 'object') return { scrollHtml: '-', statsText: '-' };
 
-        // 1. 獨立加工系統判斷（披風/耳環/墜飾等飾品類不可加工，不顯示標籤）
         let statusPill = '';
         if (!COMMON_SUB_TYPES.includes(subType)) {
             const m1Count = opt.m1 && typeof opt.m1 === 'object' ? Object.keys(opt.m1).length : 0;
@@ -265,7 +264,6 @@
                 : `<span class="rm-proc-pill available"><i class="rm-dot"></i>可加工</span>`;
         }
 
-        // 2. 三色分段卷軸進度條 (e1 已過 / e2 總上限 / e3 剩餘)
         const used = opt.e1 !== undefined && opt.e1 !== null ? Number(opt.e1) : 0;
         const max = opt.e2 !== undefined && opt.e2 !== null ? Number(opt.e2) : null;
         const rem = opt.e3 !== undefined && opt.e3 !== null ? Number(opt.e3) : 0;
@@ -307,7 +305,6 @@
             `
             : '-';
 
-        // 3. 裝備本身屬性
         const statDefs = [
             ['c1', '物攻'], ['c2', '魔攻'],
             ['b1', 'STR'], ['b2', 'DEX'], ['b3', 'INT'], ['b4', 'LUK'],
@@ -375,7 +372,7 @@
         return 'hm-exp-1';
     }
 
-    // === 4. 純黑極簡風格 + 行情熱力圖 ===
+    // === 4. 純黑極簡風格 + 行情熱力圖 + 幣值換算 ===
     const style = document.createElement('style');
     style.textContent = `
         #rm-fab {
@@ -399,9 +396,7 @@
             image-rendering: pixelated;
             transition: transform 0.2s ease;
         }
-        #rm-fab:hover .rm-fab-icon {
-            transform: scale(1.12) rotate(-6deg);
-        }
+        #rm-fab:hover .rm-fab-icon { transform: scale(1.12) rotate(-6deg); }
 
         #rm-panel {
             position: fixed; inset: 2.5vh 2.5vw; z-index: 100000;
@@ -469,11 +464,39 @@
         }
         .rm-status-text { color: #71717a; font-size: 12px; margin-left: auto; font-variant-numeric: tabular-nums; }
 
+        /* === 幣值換算分頁樣式 === */
+        .rm-rate-grid {
+            display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 12px; margin-bottom: 16px;
+        }
+        .rm-kpi-card {
+            background: #09090b; border: 1px solid #1e1e22; border-radius: 12px; padding: 14px 16px;
+        }
+        .rm-kpi-card.best { border-color: rgba(74, 222, 128, 0.45); background: #07120c; }
+        .rm-kpi-label { font-size: 11px; color: #71717a; margin-bottom: 6px; letter-spacing: 0.03em; }
+        .rm-kpi-value { font-family: ui-monospace, SFMono-Regular, monospace; font-size: 20px; font-weight: 700; color: #fafafa; }
+        .rm-kpi-card.best .rm-kpi-value { color: #4ade80; }
+        .rm-kpi-sub { font-size: 11px; color: #a1a1aa; margin-top: 4px; }
+
+        .rm-calc-panel {
+            background: #09090b; border: 1px solid #1e1e22; border-radius: 12px; padding: 16px; margin-bottom: 16px;
+            display: grid; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); gap: 14px; align-items: end;
+        }
+        .rm-input-group label { display: block; font-size: 11px; color: #a1a1aa; margin-bottom: 6px; }
+        .rm-input {
+            width: 100%; box-sizing: border-box; background: #121216; color: #fafafa;
+            border: 1px solid #27272a; border-radius: 8px; padding: 8px 12px;
+            font-family: ui-monospace, SFMono-Regular, monospace; font-size: 14px; outline: none;
+        }
+        .rm-input:focus { border-color: #52525b; }
+        .rm-rate-table { width: 100%; border-collapse: collapse; font-size: 13px; background: #09090b; border: 1px solid #1e1e22; border-radius: 10px; overflow: hidden; }
+        .rm-rate-table th, .rm-rate-table td { padding: 12px 14px; border-bottom: 1px solid #1a1a1e; text-align: left; }
+        .rm-rate-table th { background: #0e0e11; color: #a1a1aa; font-size: 12px; font-weight: 600; }
+        .rm-rate-table tr.is-best { background: rgba(22, 94, 70, 0.22); }
+        .rm-best-badge { display: inline-block; padding: 2px 7px; border-radius: 999px; font-size: 10px; font-weight: 700; background: #165e46; color: #86efac; margin-left: 6px; }
+
         /* === 純黑 BOSS 卡片牆 === */
         .rm-boss-cards {
-            display: grid;
-            grid-template-columns: repeat(auto-fill, minmax(360px, 1fr));
-            gap: 14px;
+            display: grid; grid-template-columns: repeat(auto-fill, minmax(360px, 1fr)); gap: 14px;
         }
         .rm-boss-card {
             background: #09090b; border: 1px solid #1e1e22; border-radius: 12px;
@@ -533,9 +556,7 @@
         .rm-job-tab:hover { color: #e4e4e7; }
         .rm-job-tab.active { color: #fafafa; border-bottom-color: #f59e0b; }
 
-        .rm-hm-card {
-            background: #0a0a0c; border: 1px solid #1e1e22; border-radius: 10px; overflow: hidden;
-        }
+        .rm-hm-card { background: #0a0a0c; border: 1px solid #1e1e22; border-radius: 10px; overflow: hidden; }
         .rm-hm-head {
             display: flex; align-items: center; justify-content: space-between;
             padding: 12px 16px; background: #0e0e11; border-bottom: 1px solid #1e1e22;
@@ -546,21 +567,12 @@
         .rm-hm-scale span { width: 12px; height: 10px; display: inline-block; border-radius: 1px; }
 
         .rm-heatmap { width: 100%; border-collapse: collapse; table-layout: fixed; }
-        .rm-heatmap th, .rm-heatmap td {
-            border-bottom: 1px solid #1a1a1e; border-right: 1px solid #1a1a1e;
-            padding: 0; vertical-align: middle;
-        }
+        .rm-heatmap th, .rm-heatmap td { border-bottom: 1px solid #1a1a1e; border-right: 1px solid #1a1a1e; padding: 0; vertical-align: middle; }
         .rm-heatmap th:last-child, .rm-heatmap td:last-child { border-right: none; }
         .rm-heatmap tbody tr:last-child td { border-bottom: none; }
-        .rm-heatmap th {
-            background: #0e0e11; color: #a1a1aa; font-size: 12px; font-weight: 600;
-            padding: 10px 14px; text-align: right;
-        }
+        .rm-heatmap th { background: #0e0e11; color: #a1a1aa; font-size: 12px; font-weight: 600; padding: 10px 14px; text-align: right; }
         .rm-heatmap th.rm-slot-col { text-align: left; width: 100px; }
-        .rm-heatmap td.rm-slot-col {
-            background: #0e0e11; color: #e4e4e7; font-size: 13px; font-weight: 600;
-            padding: 14px 16px; text-align: left;
-        }
+        .rm-heatmap td.rm-slot-col { background: #0e0e11; color: #e4e4e7; font-size: 13px; font-weight: 600; padding: 14px 16px; text-align: left; }
         .rm-hm-cell {
             display: flex; flex-direction: column; justify-content: center; align-items: flex-end;
             padding: 12px 14px; min-height: 58px; cursor: pointer;
@@ -578,14 +590,8 @@
         .hm-exp-2   { background: #461c22; }
         .hm-exp-3   { background: #64212a; }
 
-        .rm-hm-price {
-            font-family: ui-monospace, SFMono-Regular, monospace;
-            font-size: 15px; font-weight: 700; color: #fafafa; line-height: 1.2;
-        }
-        .rm-hm-sub {
-            font-size: 11px; color: rgba(255,255,255,0.68); margin-top: 3px;
-            font-variant-numeric: tabular-nums;
-        }
+        .rm-hm-price { font-family: ui-monospace, SFMono-Regular, monospace; font-size: 15px; font-weight: 700; color: #fafafa; line-height: 1.2; }
+        .rm-hm-sub { font-size: 11px; color: rgba(255,255,255,0.68); margin-top: 3px; font-variant-numeric: tabular-nums; }
         .rm-hm-sub.cheap { color: #86efac; }
         .rm-hm-sub.exp   { color: #fca5a5; }
 
@@ -637,10 +643,11 @@
     panel.id = 'rm-panel';
     panel.innerHTML = `
         <div id="rm-header">
-            <span id="rm-title">REBIRTH MARKET · v1.3.2</span>
+            <span id="rm-title">REBIRTH MARKET · v1.4</span>
             <div class="rm-tabs">
                 <button class="rm-tab-btn active" data-tab="boss">BOSS 技能書</button>
                 <button class="rm-tab-btn" data-tab="equip">裝備矩陣</button>
+                <button class="rm-tab-btn" data-tab="rate">幣值換算</button>
             </div>
             <div class="rm-header-actions">
                 <button id="rm-clear-cache" title="快取會自動過期（字典/BOSS 24h · 成交價 2h · 技能書 15m）">清除快取</button>
@@ -648,7 +655,7 @@
             </div>
         </div>
         <div id="rm-body">
-            <!-- 分頁 1（預設首頁）：BOSS 技能書卡片牆 -->
+            <!-- 分頁 1：BOSS 技能書卡片牆 -->
             <div id="rm-view-boss" class="rm-view active">
                 <div class="rm-toolbar">
                     <button id="rm-scan-all-bosses" class="rm-btn primary">掃描全部市價並排序</button>
@@ -660,7 +667,7 @@
                 <div id="rm-boss-cards" class="rm-boss-cards"></div>
             </div>
 
-            <!-- 分頁 2：裝備矩陣（行情熱力圖風格） -->
+            <!-- 分頁 2：裝備矩陣 -->
             <div id="rm-view-equip" class="rm-view">
                 <div class="rm-job-tabs">
                     ${Object.entries(JOB_CONFIG).map(([k, v]) => `<button class="rm-job-tab" data-job="${k}">${v.label}</button>`).join('')}
@@ -670,6 +677,30 @@
                     <p style="color:#71717a;">點擊上方任一職業，以行情熱力圖呈現職業防具與通用飾品（披風/耳環/墜飾）各 % 數最低掛價，並自動併入<strong>全屬性 %</strong>。</p>
                 </div>
                 <div id="rm-detail"></div>
+            </div>
+
+            <!-- 分頁 3：宇宙里程幣值換算 -->
+            <div id="rm-view-rate" class="rm-view">
+                <div class="rm-toolbar">
+                    <button id="rm-scan-rate" class="rm-btn primary">重新抓取最新市價</button>
+                    <span id="rm-rate-status" class="rm-status-text">點擊按鈕或切換至此分頁自動掃描在售兌換券</span>
+                </div>
+                <div id="rm-rate-kpis" class="rm-rate-grid"></div>
+                <div class="rm-calc-panel">
+                    <div class="rm-input-group">
+                        <label>儲值比值：每 1 台幣 ≈ 多少宇宙點數（預設 NT$60/120 買 20萬券）</label>
+                        <input id="rm-rate-base" class="rm-input" type="number" step="0.01" min="0.1" />
+                    </div>
+                    <div class="rm-input-group">
+                        <label>試算台幣 (NT$) → 可換遊戲幣</label>
+                        <input id="rm-calc-twd" class="rm-input" type="number" placeholder="輸入台幣金額，例如 1000" />
+                    </div>
+                    <div class="rm-input-group">
+                        <label>試算遊戲幣 (億) → 折合台幣 (NT$)</label>
+                        <input id="rm-calc-meso" class="rm-input" type="number" step="0.1" placeholder="輸入億數，例如 100" />
+                    </div>
+                </div>
+                <div id="rm-rate-table-wrap"></div>
             </div>
         </div>
     `;
@@ -685,11 +716,28 @@
     const statusEl = panel.querySelector('#rm-status');
     const jobBtns = panel.querySelectorAll('.rm-job-tab[data-job]');
 
+    const rateStatusEl = panel.querySelector('#rm-rate-status');
+    const rateKpisEl = panel.querySelector('#rm-rate-kpis');
+    const rateTableWrapEl = panel.querySelector('#rm-rate-table-wrap');
+    const rateBaseInput = panel.querySelector('#rm-rate-base');
+    const calcTwdInput = panel.querySelector('#rm-calc-twd');
+    const calcMesoInput = panel.querySelector('#rm-calc-meso');
+
     let bossListCache = null;
     let bookPriceMap = {};
     let currentJobScanToken = 0;
     let currentBossScanToken = 0;
     let isBossScanning = false;
+    let rateItems = [];
+    let bestMesoPerTwd = null;
+
+    const savedRate = Number(localStorage.getItem(RATE_KEY));
+    rateBaseInput.value = (!isNaN(savedRate) && savedRate > 0) ? savedRate : DEFAULT_TWD_TO_MILEAGE;
+
+    function getTwdToMileage() {
+        const v = Number(rateBaseInput.value);
+        return (!isNaN(v) && v > 0) ? v : DEFAULT_TWD_TO_MILEAGE;
+    }
 
     function setBossScanningUI(scanning) {
         isBossScanning = scanning;
@@ -711,6 +759,7 @@
             btn.classList.add('active');
             panel.querySelector(`#rm-view-${btn.dataset.tab}`).classList.add('active');
             if (btn.dataset.tab === 'boss') initBossTab();
+            if (btn.dataset.tab === 'rate' && !rateItems.length) scanMileageRates();
         };
     });
 
@@ -752,6 +801,26 @@
         };
     });
 
+    panel.querySelector('#rm-scan-rate').onclick = () => scanMileageRates();
+    rateBaseInput.oninput = () => {
+        const v = Number(rateBaseInput.value);
+        if (!isNaN(v) && v > 0) localStorage.setItem(RATE_KEY, String(v));
+        renderMileageRates();
+        if (calcTwdInput.value) updateFromTwd();
+    };
+    function updateFromTwd() {
+        const twd = Number(calcTwdInput.value);
+        if (!bestMesoPerTwd || isNaN(twd) || twd < 0) { calcMesoInput.value = ''; return; }
+        calcMesoInput.value = ((twd * bestMesoPerTwd) / 1e8).toFixed(2);
+    }
+    function updateFromMeso() {
+        const yi = Number(calcMesoInput.value);
+        if (!bestMesoPerTwd || isNaN(yi) || yi < 0) { calcTwdInput.value = ''; return; }
+        calcTwdInput.value = Math.round((yi * 1e8) / bestMesoPerTwd);
+    }
+    calcTwdInput.oninput = updateFromTwd;
+    calcMesoInput.oninput = updateFromMeso;
+
     // === 6. 共用 Fetch 重試 ===
     async function fetchJsonWithRetry(url, retries = 2) {
         for (let attempt = 0; attempt <= retries; attempt++) {
@@ -766,7 +835,105 @@
         throw new Error('HTTP 429');
     }
 
-    // === 7. BOSS 卡片牆模組 ===
+    // === 7. 宇宙里程幣值換算模組 ===
+    function parseVoucherDenomination(name) {
+        const m = String(name || '').match(/([\d,]+)/);
+        return m ? Number(m[1].replace(/,/g, '')) : null;
+    }
+
+    async function scanMileageRates() {
+        rateStatusEl.textContent = '正在抓取交易所宇宙里程兌換券...';
+        try {
+            const url = `/api/marketplace/items/grouped?itemName=${encodeURIComponent('유니버스마일리지')}&size=20`;
+            const json = await fetchJsonWithRetry(url, 2);
+            const raw = json?.data?.items || [];
+            rateItems = raw
+                .map(x => {
+                    const denom = parseVoucherDenomination(x.itemName);
+                    return denom && x.minPrice > 0 ? {
+                        code: x.itemCode,
+                        name: getZhName(x.itemName, x.itemCode),
+                        denom,
+                        minPrice: x.minPrice,
+                        count: x.onSaleCount || 0,
+                        mesoPerPoint: x.minPrice / denom,
+                    } : null;
+                })
+                .filter(Boolean)
+                .sort((a, b) => a.mesoPerPoint - b.mesoPerPoint);
+
+            renderMileageRates();
+            rateStatusEl.textContent = `完成 · 共找到 ${rateItems.length} 種面額在售 · ${new Date().toLocaleTimeString()}`;
+        } catch (err) {
+            rateStatusEl.textContent = `抓取失敗: ${err.message}`;
+        }
+    }
+
+    function renderMileageRates() {
+        if (!rateItems.length) {
+            rateKpisEl.innerHTML = '';
+            rateTableWrapEl.innerHTML = `<p style="color:#71717a;">目前交易所沒有在售的宇宙里程兌換券。</p>`;
+            bestMesoPerTwd = null;
+            return;
+        }
+        const twdToMileage = getTwdToMileage();
+        const best = rateItems[0];
+        bestMesoPerTwd = best.mesoPerPoint * twdToMileage;
+        const twdPerYi = 1e8 / bestMesoPerTwd;
+
+        rateKpisEl.innerHTML = `
+            <div class="rm-kpi-card best">
+                <div class="rm-kpi-label">目前最划算面額</div>
+                <div class="rm-kpi-value">${best.denom.toLocaleString()} 點</div>
+                <div class="rm-kpi-sub">最低 ${formatYi(best.minPrice)} · 在售 ${best.count} 筆</div>
+            </div>
+            <div class="rm-kpi-card">
+                <div class="rm-kpi-label">1 億遊戲幣 ≈ 台幣</div>
+                <div class="rm-kpi-value">NT$ ${twdPerYi.toFixed(2)}</div>
+                <div class="rm-kpi-sub">以最划算面額計算</div>
+            </div>
+            <div class="rm-kpi-card">
+                <div class="rm-kpi-label">1 台幣 ≈ 遊戲幣</div>
+                <div class="rm-kpi-value">${formatYi(bestMesoPerTwd)}</div>
+                <div class="rm-kpi-sub">NT$ 1 ≈ ${twdToMileage} 宇宙點數</div>
+            </div>
+        `;
+
+        const rows = rateItems.map((it, idx) => {
+            const mesoPer1k = it.mesoPerPoint * 1000;
+            const twdCost = it.denom / twdToMileage;
+            const yiPerTwd = (it.mesoPerPoint * twdToMileage) / 1e8;
+            const twdPerYiRow = 1e8 / (it.mesoPerPoint * twdToMileage);
+            return `
+                <tr class="${idx === 0 ? 'is-best' : ''}">
+                    <td style="font-weight:600; color:#fafafa;">${it.name}${idx === 0 ? '<span class="rm-best-badge">最划算</span>' : ''}</td>
+                    <td class="rm-mono">${it.count} 筆</td>
+                    <td class="rm-mono" style="color:${idx === 0 ? '#4ade80' : '#f4f4f5'}; font-weight:700;">${formatYi(it.minPrice)}</td>
+                    <td class="rm-mono">${formatYi(mesoPer1k)}</td>
+                    <td class="rm-mono">NT$ ${twdCost.toFixed(1)}</td>
+                    <td class="rm-mono">NT$ ${twdPerYiRow.toFixed(2)}（1台幣=${yiPerTwd.toFixed(2)}億）</td>
+                </tr>
+            `;
+        }).join('');
+
+        rateTableWrapEl.innerHTML = `
+            <table class="rm-rate-table">
+                <thead>
+                    <tr>
+                        <th>兌換券面額</th>
+                        <th>在售</th>
+                        <th>目前最低掛價</th>
+                        <th>每 1,000 點 ≈ 遊戲幣</th>
+                        <th>單張成本 (NT$)</th>
+                        <th>折合 1 億台幣成本</th>
+                    </tr>
+                </thead>
+                <tbody>${rows}</tbody>
+            </table>
+        `;
+    }
+
+    // === 8. BOSS 卡片牆模組 ===
     async function initBossTab() {
         if (bossListCache) { renderBossCards(); return; }
 
@@ -1010,7 +1177,7 @@
         });
     }
 
-    // === 8. 裝備熱力圖 API 與流程 ===
+    // === 9. 裝備熱力圖 API 與流程 ===
     async function fetchGroupedByJob(jobOpt, optCode, minPct, maxPages = 5) {
         let allItems = [];
         let cursor = null;
